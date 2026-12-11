@@ -663,6 +663,15 @@ button {
   outline: 0;
 }
 
+.conversation-area {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
 .conversation-view {
   display: flex;
   width: 100%;
@@ -672,6 +681,39 @@ button {
   align-items: center;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+}
+
+.scroll-to-bottom {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  right: 18px;
+  display: inline-flex;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transform: translateY(-50%);
+  border: 1px solid #d9c8b7;
+  border-radius: 999px;
+  background: #fffaf5;
+  box-shadow: 0 4px 14px #49372a20;
+  color: #6e4428;
+  cursor: pointer;
+  font-size: 19px;
+  line-height: 1;
+}
+
+.scroll-to-bottom:hover {
+  border-color: #c8a47f;
+  background: #f8f2eb;
+}
+
+.scroll-to-bottom:focus-visible {
+  outline: 2px solid #8b5a35;
+  outline-offset: 2px;
 }
 
 .welcome {
@@ -1243,18 +1285,17 @@ button {
   background: var(--accent-dark);
 }
 
+.send-button.cancel-button {
+  background: #bd5b55;
+}
+
+.send-button.cancel-button:not(:disabled):hover {
+  background: #a9433e;
+}
+
 .send-button:disabled {
   background: #ede1d5;
   cursor: not-allowed;
-}
-
-.send-spinner {
-  width: 13px;
-  height: 13px;
-  border: 1.5px solid #ffffff80;
-  border-top-color: white;
-  border-radius: 50%;
-  animation: spin 700ms linear infinite;
 }
 
 .disclaimer {
@@ -1274,6 +1315,8 @@ button {
 
 .error-banner {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
@@ -1288,7 +1331,9 @@ button {
 }
 
 .error-banner > span {
+  min-width: 0;
   flex: 1;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
@@ -1300,6 +1345,21 @@ button {
   cursor: pointer;
   font-size: 16px;
   line-height: 1;
+}
+
+.error-banner .error-dismiss {
+  display: grid;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  margin: -4px -5px 0 0;
+  padding: 0;
+  place-items: center;
+  border-radius: 6px;
+}
+
+.error-banner .error-dismiss:hover {
+  background: #f0d7d5;
 }
 
 .error-banner .reset-cache-inline {
@@ -1472,6 +1532,65 @@ button {
 .router-profile-grid select:focus {
   border-color: #c8a47f;
   box-shadow: 0 0 0 3px #8b5a3513;
+}
+
+.router-source-options {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 8px;
+  padding: 0;
+  border: 0;
+}
+
+.router-source-options legend {
+  margin-bottom: 8px;
+  color: #5a4839;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.router-source-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #eadfd3;
+  border-radius: 9px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.router-source-option-selected {
+  border-color: #c8a47f;
+  background: #fffaf5;
+  box-shadow: 0 0 0 2px #8b5a3510;
+}
+
+.router-source-option input {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: #8b5a35;
+}
+
+.router-source-option span {
+  display: grid;
+  gap: 3px;
+}
+
+.router-source-option strong {
+  color: #3c2b1f;
+  font-size: 11px;
+}
+
+.router-source-option small {
+  color: #806b59;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.router-source-option-disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
 }
 
 .router-profile-heading {
@@ -1977,6 +2096,14 @@ button {
     font-size: 0;
   }
 
+  .model-provider {
+    max-width: 108px;
+    overflow: hidden;
+    font-size: 9px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .topbar-actions {
     gap: 8px;
   }
@@ -2047,6 +2174,14 @@ button {
 
   .message-list {
     padding-top: 24px;
+  }
+
+  .scroll-to-bottom {
+    right: 10px;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    font-size: 17px;
   }
 
   .message-content {
@@ -2199,14 +2334,27 @@ html[data-theme="dark"] .connection-card strong,
 html[data-theme="dark"] .settings-language-row,
 html[data-theme="dark"] .settings-form label,
 html[data-theme="dark"] .router-settings-form > label,
+html[data-theme="dark"] .router-source-options legend,
+html[data-theme="dark"] .router-source-option strong,
 html[data-theme="dark"] .router-profile-grid > label:not(.remember-key),
 html[data-theme="dark"] .settings-heading h2 {
   color: #eee7df;
 }
 
+html[data-theme="dark"] .router-source-option {
+  border-color: #494037;
+  background: #211e1a;
+}
+
+html[data-theme="dark"] .router-source-option-selected {
+  border-color: #a87445;
+  background: #30261d;
+}
+
 html[data-theme="dark"] .model-provider,
 html[data-theme="dark"] .header-badge,
 html[data-theme="dark"] .settings-description,
+html[data-theme="dark"] .router-source-option small,
 html[data-theme="dark"] .settings-menu-copy small,
 html[data-theme="dark"] .field-hint,
 html[data-theme="dark"] .settings-security-note,
@@ -2355,6 +2503,17 @@ html[data-theme="dark"] .settings-submit {
 
 html[data-theme="dark"] .settings-submit:hover {
   background: #8f633c;
+}
+
+html[data-theme="dark"] .scroll-to-bottom {
+  border-color: #594431;
+  background: #35291f;
+  color: #f0dfce;
+}
+
+html[data-theme="dark"] .scroll-to-bottom:hover {
+  border-color: #a87445;
+  background: #403126;
 }
 
 html[data-theme="dark"] .error-banner {

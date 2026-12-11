@@ -149,7 +149,7 @@ export function parseRouterSettings(raw: string): RouterSettings {
   });
 
   return {
-    mode: parsed.mode,
+    mode: profiles.length < 2 ? "single" : parsed.mode,
     profiles,
   };
 }

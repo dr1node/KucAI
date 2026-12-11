@@ -57,7 +57,7 @@ export const providerPresets = {
   },
   ollama: {
     label: "Ollama (lokal)",
-    baseUrl: "http://localhost:11434/v1",
+    baseUrl: "http://localhost:11434",
     defaultModel: "llama3.2",
     models: ["llama3.2", "qwen2.5:7b", "mistral", "gemma3:4b"],
   },
@@ -70,6 +70,11 @@ export const providerPresets = {
 } as const;
 
 export type ProviderId = keyof typeof providerPresets;
+
+export function usesNativeOllamaApi(providerId: ProviderId, baseUrl: string) {
+  const path = new URL(baseUrl).pathname.replace(/\/+$/, "");
+  return providerId === "ollama" && !path.endsWith("/v1");
+}
 
 export const providerAccessLinks: Partial<
   Record<ProviderId, { href: string; label: string }>

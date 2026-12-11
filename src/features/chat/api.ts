@@ -5,8 +5,11 @@ import type {
   WebSearchResult,
   WebSearchTopic,
 } from "./types";
+import { usesNativeOllamaApi } from "./config";
+import type { ProviderId } from "./config";
 
 type ProviderRequestSettings = {
+  providerId: ProviderId;
   baseUrl: string;
   model: string;
   apiKey: string;
@@ -71,10 +74,13 @@ export async function requestCompletion(
   settings: ProviderRequestSettings,
   messages: ApiChatMessage[],
   onText: (text: string) => void,
+  signal: AbortSignal,
 ) {
+  const baseUrl = settings.baseUrl.trim().replace(/\/+$/, "");
+  const useNativeOllama = usesNativeOllamaApi(settings.providerId, baseUrl);
   const endpoint = new URL(
-    "chat/completions",
-    `${settings.baseUrl.trim().replace(/\/+$/, "")}/`,
+    useNativeOllama ? "api/chat" : "chat/completions",
+    `${baseUrl}/`,
   );
   if (endpoint.protocol !== "http:" && endpoint.protocol !== "https:") {
     throw new Error("Base URL harus menggunakan http:// atau https://.");
@@ -85,6 +91,37 @@ export async function requestCompletion(
     headers.set("Authorization", `Bearer ${settings.apiKey}`);
   }
 
+  const requestMessages = useNativeOllama
+    ? messages.map((message) => {
+        if (typeof message.content === "string") {
+          return { role: message.role, content: message.content };
+        }
+
+        const text = message.content
+          .filter((part) => part.type === "text")
+          .map((part) => part.text)
+          .join("");
+        const images = message.content.flatMap((part) => {
+          if (part.type !== "image_url") return [];
+          const match = /^data:image\/[^;]+;base64,(.+)$/.exec(
+            part.image_url.url,
+          );
+          if (!match) {
+            throw new Error(
+              "Ollama memerlukan gambar dalam format data URL base64.",
+            );
+          }
+          return [match[1]];
+        });
+
+        return {
+          role: message.role,
+          content: text,
+          ...(images.length ? { images } : {}),
+        };
+      })
+    : messages;
+
   let response: Response;
   try {
     response = await fetch(endpoint, {
@@ -92,16 +129,21 @@ export async function requestCompletion(
       headers,
       body: JSON.stringify({
         model: settings.model.trim(),
-        messages,
+        messages: requestMessages,
         stream: true,
       }),
       cache: "no-store",
       credentials: "omit",
+      signal,
     });
   } catch (requestError) {
+    if (signal.aborted) throw requestError;
     const reason = requestError instanceof Error ? ` ${requestError.message}` : "";
+    const guidance = useNativeOllama
+      ? " Pastikan Ollama berjalan, URL mengarah ke komputer yang menjalankan browser, dan origin aplikasi diizinkan oleh OLLAMA_ORIGINS."
+      : " Periksa URL dan izin CORS provider.";
     throw new Error(
-      `Gagal menghubungi API.${reason} Periksa URL dan izin CORS provider.`,
+      `Gagal menghubungi ${useNativeOllama ? "Ollama" : "API"}.${reason}${guidance}`,
     );
   }
 
@@ -118,6 +160,40 @@ export async function requestCompletion(
   let buffer = "";
   let answer = "";
   let finished = false;
+
+  if (useNativeOllama) {
+    const consumeOllamaLine = (line: string) => {
+      if (!line.trim()) return;
+      const chunk: unknown = JSON.parse(line);
+      if (!isRecord(chunk)) return;
+      if (typeof chunk.error === "string") throw new Error(chunk.error);
+      const message = isRecord(chunk.message) ? chunk.message : null;
+      const content = message?.content;
+      if (typeof content === "string") {
+        answer += content;
+        onText(answer);
+      }
+      if (chunk.done === true) finished = true;
+    };
+
+    while (!finished) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        consumeOllamaLine(line);
+        if (finished) break;
+      }
+      if (done) {
+        if (buffer) consumeOllamaLine(buffer);
+        break;
+      }
+    }
+
+    if (!answer.trim()) throw new Error("Ollama tidak memberikan teks jawaban.");
+    return answer;
+  }
 
   const consumeLine = (line: string) => {
     if (!line.startsWith("data:")) return;
@@ -161,6 +237,7 @@ export async function requestWebSearch(
   query: string,
   apiKey: string,
   topic: WebSearchTopic,
+  signal: AbortSignal,
 ): Promise<WebSearchResult[]> {
   let response: Response;
   try {
@@ -169,15 +246,18 @@ export async function requestWebSearch(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ query, apiKey, topic }),
       cache: "no-store",
+      signal,
     });
-  } catch {
+  } catch (requestError) {
+    if (signal.aborted) throw requestError;
     throw new Error("Tidak dapat menghubungi pencarian web KucAI.");
   }
 
   let payload: unknown;
   try {
     payload = await response.json();
-  } catch {
+  } catch (parseError) {
+    if (signal.aborted) throw parseError;
     throw new Error("Pencarian web mengirim respons yang tidak valid.");
   }
 

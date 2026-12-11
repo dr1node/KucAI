@@ -90,8 +90,8 @@ const englishTranslations: Record<string, string> = {
     "Connect an API compatible with the OpenAI format. These settings apply to this browser.",
   "Pilih provider sebelum memasukkan API key. Mengganti provider akan mengosongkan key.":
     "Choose a provider before entering an API key. Changing providers clears the key.",
-  "Contoh lokal: http://localhost:11434/v1 — jangan tambahkan /chat/completions.":
-    "Local example: http://localhost:11434/v1 — do not add /chat/completions.",
+  "Contoh lokal: Ollama native http://localhost:11434 atau OpenAI-compatible http://localhost:11434/v1. Jangan tambahkan endpoint chat.":
+    "Local examples: native Ollama http://localhost:11434 or OpenAI-compatible http://localhost:11434/v1. Do not add the chat endpoint.",
   "Model lain (isi ID)": "Other model (enter ID)",
   "ID model custom": "Custom model ID",
   "API key (opsional untuk provider lokal)": "API key (optional for local providers)",
@@ -128,6 +128,22 @@ const englishTranslations: Record<string, string> = {
   "API key Tavily wajib diisi untuk mencari di web.": "A Tavily API key is required for web search.",
   "PILIHAN ROUTER": "ROUTER OPTIONS",
   "Multi API": "Multiple APIs",
+  "Atur profil Router di sini. Untuk memakainya, pilih Router API sebagai sumber aktif di Pengaturan.":
+    "Manage Router profiles here. To use them, select Router API as the active source in Settings.",
+  "Router API sedang aktif. Atur strategi dan urutan profil yang akan dipakai. API key profil hanya disimpan jika opsi simpan dipilih.":
+    "Router API is active. Configure the strategy and profile order. Profile API keys are stored only when the save option is selected.",
+  "API yang digunakan": "API source",
+  "Single API": "Single API",
+  "Router API": "Router API",
+  "Model belum diisi": "Model not set",
+  "Tambahkan minimal dua profil untuk mengaktifkan Router API.":
+    "Add at least two profiles to enable Router API.",
+  "profil tersedia": "profiles available",
+  "Rotasi aktif": "rotation active",
+  "Fallback aktif": "failover active",
+  "Strategi Router": "Router strategy",
+  "Berikutnya": "Next",
+  "Belum ada profil": "No profiles",
   "Urutan profil menentukan giliran model dan urutan fallback. API key yang tidak dipilih untuk disimpan hanya berada di memori halaman.":
     "Profile order determines model rotation and failover order. API keys not set to be saved remain only in page memory.",
   "Mode penggunaan API": "API usage mode",
@@ -153,6 +169,8 @@ const englishTranslations: Record<string, string> = {
   "Masukkan ID model": "Enter model ID",
   "Simpan key di browser ini": "Save key in this browser",
   "Simpan router": "Save router",
+  "Ikuti jawaban sampai selesai": "Follow the answer to the end",
+  "Ke jawaban terbaru": "Go to the latest answer",
   "Profil": "Profile",
   "Nama obrolan": "Chat name",
   "Simpan": "Save",
@@ -202,6 +220,24 @@ const englishTranslations: Record<string, string> = {
   "Contoh: model-name": "Example: model-name",
   "tanpa detail": "no details",
   "Provider mengembalikan": "Provider returned",
+  "Provider tidak mengirim stream respons.":
+    "The provider did not return a response stream.",
+  "Provider tidak memberikan teks jawaban.":
+    "The provider did not return any answer text.",
+  "Ollama tidak memberikan teks jawaban.":
+    "Ollama did not return any answer text.",
+  "Semua profil API gagal memberikan jawaban.":
+    "All API profiles failed to return an answer.",
+  "Jawaban parsial sudah diterima, jadi profil lain tidak dicoba.":
+    "A partial answer was received, so other profiles were not tried.",
+  "Terjadi kesalahan saat mengirim pesan.":
+    "An error occurred while sending the message.",
+  "Tidak dapat menghubungi pencarian web KucAI.":
+    "Could not reach KucAI web search.",
+  "Pencarian web mengirim respons yang tidak valid.":
+    "Web search returned an invalid response.",
+  "Format hasil pencarian web tidak dikenali.":
+    "The web search response format was not recognized.",
   "Request gagal.": "The request failed.",
   "Web aktif": "Web on",
   "Cari di web": "Search web",
@@ -213,6 +249,7 @@ const englishTranslations: Record<string, string> = {
   "Mulai input suara": "Start voice input",
   "Input suara Bahasa Indonesia": "Indonesian voice input",
   "Kirim pesan": "Send message",
+  "Hentikan jawaban": "Stop response generation",
   "Gambar memerlukan model vision. File teks: TXT, MD, CSV, JSON, XML. Mikrofon mendukung browser tertentu.":
     "Images require a vision model. Text files: TXT, MD, CSV, JSON, XML. Microphone support depends on your browser.",
   "Riwayat tersimpan hanya di browser ini. AI dapat membuat kesalahan.":
@@ -227,5 +264,101 @@ const englishTranslations: Record<string, string> = {
 
 export function localize(language: Language, text: string) {
   return language === "en" ? englishTranslations[text] ?? text : text;
+}
+
+export function localizeError(language: Language, text: string): string {
+  const exact = localize(language, text);
+  if (exact !== text) return exact;
+
+  const partialAnswerSuffix =
+    " Jawaban parsial sudah diterima, jadi profil lain tidak dicoba.";
+  if (text.endsWith(partialAnswerSuffix)) {
+    const message = text.slice(0, -partialAnswerSuffix.length);
+    return `${localizeError(language, message)}${localize(language, partialAnswerSuffix)}`;
+  }
+
+  const allProfilesPrefix = "Semua profil API gagal:\n";
+  if (text.startsWith(allProfilesPrefix)) {
+    const failures: string[] = text
+      .slice(allProfilesPrefix.length)
+      .split("\n")
+      .map((failure) => {
+        const separator = failure.indexOf(": ");
+        if (separator < 0) return localizeError(language, failure);
+        const profile = failure.slice(0, separator);
+        const reason = failure.slice(separator + 2);
+        return `${profile}: ${localizeError(language, reason)}`;
+      });
+    return language === "en"
+      ? `All API profiles failed:\n${failures.join("\n")}`
+      : `Semua profil API gagal:\n${failures.join("\n")}`;
+  }
+
+  const providerResponse =
+    /^Provider mengembalikan\s+(\d+):\s*([\s\S]*)$/i.exec(text);
+  if (providerResponse) {
+    const [, status, details] = providerResponse;
+    return language === "en"
+      ? `Provider returned HTTP ${status}: ${details || "no details"}`
+      : `Provider mengembalikan HTTP ${status}: ${details || "tanpa detail"}`;
+  }
+
+  const englishProviderResponse =
+    /^Provider returned (?:HTTP )?(\d+):\s*([\s\S]*)$/i.exec(text);
+  if (englishProviderResponse && language === "id") {
+    const [, status, details] = englishProviderResponse;
+    return `Provider mengembalikan HTTP ${status}: ${details || "tanpa detail"}`;
+  }
+
+  const failoverNotice = /^(.+?) gagal\. Mencoba (.+?)\.\.\.$/i.exec(text);
+  if (failoverNotice && language === "en") {
+    return `${failoverNotice[1]} failed. Trying ${failoverNotice[2]}...`;
+  }
+
+  const repeatedTokenError =
+    /\bprediction aborted\b.*\btoken repeat limit reached\b/i.exec(text);
+  if (repeatedTokenError) {
+    const profile = text.slice(0, repeatedTokenError.index);
+    return language === "en"
+      ? `${profile}Prediction stopped because the model exceeded its token repetition limit.`
+      : `${profile}Prediksi dihentikan karena model mengulang token terlalu sering.`;
+  }
+
+  const providerMatch = /^Gagal menghubungi\s+(.+?)\./i.exec(text);
+  const timeout =
+    /\b(?:timeout|timed out|time out|etimedout|deadline exceeded)\b|waktu(?:nya)? habis/i.test(
+      text,
+    );
+  if (timeout) {
+    const target = providerMatch?.[1];
+    return language === "en"
+      ? `The request${target ? ` to ${target}` : ""} timed out. Check the Base URL, network, and provider server.`
+      : `Permintaan${target ? ` ke ${target}` : ""} melewati batas waktu. Periksa Base URL, koneksi jaringan, dan server provider.`;
+  }
+
+  if (/\b(?:aborterror|aborted|operation was aborted)\b/i.test(text)) {
+    return language === "en"
+      ? "The API request was cancelled before it finished."
+      : "Permintaan API dibatalkan sebelum selesai.";
+  }
+
+  const networkFailure =
+    /\b(?:failed to fetch|fetch failed|load failed|networkerror|network error|network request failed|err_connection_[a-z_]+|connection refused|cors)\b/i.test(
+      text,
+    );
+  if (providerMatch || networkFailure) {
+    const target = providerMatch?.[1];
+    const isOllama = target?.toLowerCase().includes("ollama") ?? false;
+    if (language === "en") {
+      return isOllama
+        ? `Could not connect to ${target}. Make sure Ollama is running, the Base URL is reachable, and the app origin is allowed by OLLAMA_ORIGINS.`
+        : `Could not connect to ${target ?? "the API"}. Check the Base URL, network connection, and provider CORS permissions.`;
+    }
+    return isOllama
+      ? `Tidak bisa terhubung ke ${target}. Pastikan Ollama berjalan, Base URL dapat dijangkau, dan origin aplikasi diizinkan oleh OLLAMA_ORIGINS.`
+      : `Tidak bisa terhubung ke ${target ?? "API"}. Periksa Base URL, koneksi jaringan, dan izin CORS provider.`;
+  }
+
+  return text;
 }
 

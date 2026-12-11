@@ -9,7 +9,7 @@ import type {
   KeyboardEvent,
   PointerEvent,
 } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AttachmentCard,
   Icon,
@@ -70,7 +70,7 @@ import type {
   Language,
   SettingsSection,
 } from "./types";
-import { LanguageContext, localize } from "./i18n";
+import { LanguageContext, localize, localizeError } from "./i18n";
 import {
   clearAttachments,
   deleteAttachments,
@@ -188,7 +188,14 @@ export function ChatWorkspace() {
   const [attachmentPreviews, setAttachmentPreviews] = useState<Record<string, string>>({});
   const [isListening, setIsListening] = useState(false);
   const [speechInterim, setSpeechInterim] = useState("");
+  const [scrollButtonConversationId, setScrollButtonConversationId] = useState<
+    string | null
+  >(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const conversationViewRef = useRef<HTMLDivElement>(null);
+  const shouldFollowConversationRef = useRef(true);
+  const isScrollingToLatestRef = useRef(false);
+  const scrollAnimationFrameRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const sidebarResizeRef = useRef<{
     pointerId: number;
@@ -196,6 +203,7 @@ export function ChatWorkspace() {
     startWidth: number;
   } | null>(null);
   const speechRecognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const activeRequestControllerRef = useRef<AbortController | null>(null);
   const previewUrlsRef = useRef<Record<string, string>>({});
   const pendingPreviewUrlsRef = useRef<Record<string, string>>({});
   const apiSettingsLoading =
@@ -521,6 +529,108 @@ export function ChatWorkspace() {
     conversation.title.toLowerCase().includes(search.toLowerCase()),
   );
 
+  useEffect(() => {
+    shouldFollowConversationRef.current = true;
+  }, [activeId]);
+
+  const updateScrollFollowState = useCallback((view: HTMLDivElement) => {
+    const atBottom = view.scrollHeight - view.scrollTop - view.clientHeight <= 1;
+    if (isScrollingToLatestRef.current && !atBottom) {
+      shouldFollowConversationRef.current = true;
+      setScrollButtonConversationId(null);
+      return;
+    }
+
+    if (atBottom) isScrollingToLatestRef.current = false;
+    shouldFollowConversationRef.current = atBottom;
+    setScrollButtonConversationId(
+      !atBottom && view.scrollHeight > view.clientHeight + 1 ? activeId : null,
+    );
+  }, [activeId]);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      const view = conversationViewRef.current;
+      if (!view) return;
+      if (
+        shouldFollowConversationRef.current &&
+        !isScrollingToLatestRef.current
+      ) {
+        view.scrollTop = view.scrollHeight;
+      }
+      updateScrollFollowState(view);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeId, busy, messages.length, streamingText, updateScrollFollowState]);
+
+  useEffect(
+    () => () => {
+      activeRequestControllerRef.current?.abort();
+      if (scrollAnimationFrameRef.current !== null) {
+        window.cancelAnimationFrame(scrollAnimationFrameRef.current);
+      }
+    },
+    [],
+  );
+
+  function handleConversationScroll() {
+    const view = conversationViewRef.current;
+    if (view) updateScrollFollowState(view);
+  }
+
+  function cancelScrollToLatest() {
+    if (!isScrollingToLatestRef.current) return;
+
+    if (scrollAnimationFrameRef.current !== null) {
+      window.cancelAnimationFrame(scrollAnimationFrameRef.current);
+      scrollAnimationFrameRef.current = null;
+    }
+    isScrollingToLatestRef.current = false;
+    const view = conversationViewRef.current;
+    if (!view) return;
+    updateScrollFollowState(view);
+  }
+
+  function scrollToLatestMessage() {
+    const view = conversationViewRef.current;
+    if (!view) return;
+
+    if (scrollAnimationFrameRef.current !== null) {
+      window.cancelAnimationFrame(scrollAnimationFrameRef.current);
+    }
+    shouldFollowConversationRef.current = true;
+    isScrollingToLatestRef.current = true;
+    setScrollButtonConversationId(null);
+    const startTop = view.scrollTop;
+    const startTime = performance.now();
+    const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? 260
+      : window.matchMedia("(max-width: 640px)").matches
+        ? 700
+        : 420;
+
+    const animateScroll = (time: number) => {
+      const progress = Math.min(1, (time - startTime) / duration);
+      const easedProgress = 1 - Math.pow(1 - progress, 3);
+      const latestTop = Math.max(0, view.scrollHeight - view.clientHeight);
+      view.scrollTop = startTop + (latestTop - startTop) * easedProgress;
+
+      if (progress < 1) {
+        scrollAnimationFrameRef.current =
+          window.requestAnimationFrame(animateScroll);
+        return;
+      }
+
+      scrollAnimationFrameRef.current = null;
+      isScrollingToLatestRef.current = false;
+      shouldFollowConversationRef.current = true;
+      updateScrollFollowState(view);
+    };
+
+    scrollAnimationFrameRef.current =
+      window.requestAnimationFrame(animateScroll);
+  }
+
   function toggleConversationPinned(conversation: Conversation) {
     const nextConversations = conversations.map((item) =>
       item.id === conversation.id ? { ...item, pinned: !item.pinned } : item,
@@ -820,19 +930,23 @@ export function ChatWorkspace() {
   }
 
   function saveRouterSettings(settings: RouterSettings) {
+    const savedSettings: RouterSettings = {
+      ...settings,
+      mode: settings.profiles.length < 2 ? "single" : settings.mode,
+    };
     try {
       window.localStorage.setItem(
         ROUTER_STORAGE_KEY,
         JSON.stringify({
           version: 1,
-          mode: settings.mode,
-          profiles: settings.profiles.map((profile) => ({
+          mode: savedSettings.mode,
+          profiles: savedSettings.profiles.map((profile) => ({
             ...profile,
             ...(profile.rememberApiKey ? {} : { apiKey: undefined }),
           })),
         }),
       );
-      setRouterSettings(settings);
+      setRouterSettings(savedSettings);
       setError("");
       return null;
     } catch (saveError) {
@@ -972,6 +1086,7 @@ export function ChatWorkspace() {
     if (
       (!text && !pendingAttachments.length) ||
       busy ||
+      activeRequestControllerRef.current ||
       loadingCache ||
       apiSettingsLoading ||
       cacheBlocked
@@ -1082,6 +1197,34 @@ export function ChatWorkspace() {
       updatedConversation,
       ...conversations.filter((conversation) => conversation.id !== conversationId),
     ];
+    const persistAssistantMessage = (content: string) => {
+      const assistantMessage: ChatMessage = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content,
+      };
+      persistLocalState(
+        [
+          {
+            ...updatedConversation,
+            updatedAt: new Date().toISOString(),
+            messages: [...updatedConversation.messages, assistantMessage],
+          },
+          ...updatedConversations.filter(
+            (item) => item.id !== conversationId,
+          ),
+        ],
+        conversationId,
+      );
+    };
+    const requestController = new AbortController();
+    activeRequestControllerRef.current = requestController;
+    let partialAnswer = "";
+    let userMessagePersisted = false;
+    let attachmentCleanupError: string | null = null;
+
+    shouldFollowConversationRef.current = true;
+    setScrollButtonConversationId(null);
     setBusy(true);
     setStreamingText(webSearchEnabled ? "Mencari sumber web..." : "");
     setError("");
@@ -1090,6 +1233,9 @@ export function ChatWorkspace() {
       const savedAttachmentIds: string[] = [];
       try {
         for (const attachment of pendingAttachments) {
+          if (requestController.signal.aborted) {
+            throw requestController.signal.reason;
+          }
           await saveAttachment({
             id: attachment.meta.id,
             blob: attachment.file,
@@ -1099,12 +1245,16 @@ export function ChatWorkspace() {
           });
           savedAttachmentIds.push(attachment.meta.id);
         }
+        if (requestController.signal.aborted) {
+          throw requestController.signal.reason;
+        }
       } catch (saveError) {
         try {
           await deleteAttachments(savedAttachmentIds);
         } catch (cleanupError) {
+          attachmentCleanupError = `Gagal menyimpan lampiran: ${saveError instanceof Error ? saveError.message : "kesalahan penyimpanan."} Pembersihan file sementara juga gagal: ${cleanupError instanceof Error ? cleanupError.message : "kesalahan penyimpanan."}`;
           throw new Error(
-            `Gagal menyimpan lampiran: ${saveError instanceof Error ? saveError.message : "kesalahan penyimpanan."} Pembersihan file sementara juga gagal: ${cleanupError instanceof Error ? cleanupError.message : "kesalahan penyimpanan."}`,
+            attachmentCleanupError,
           );
         }
         throw saveError;
@@ -1114,6 +1264,7 @@ export function ChatWorkspace() {
         await deleteAttachments(savedAttachmentIds);
         return;
       }
+      userMessagePersisted = true;
       pendingAttachments.forEach((attachment) => {
         if (attachment.previewUrl) {
           const previewUrl = attachment.previewUrl;
@@ -1128,13 +1279,21 @@ export function ChatWorkspace() {
       setPendingAttachments([]);
       setDraft("");
 
+      if (requestController.signal.aborted) {
+        throw requestController.signal.reason;
+      }
+
       const webResults = webSearchEnabled
         ? await requestWebSearch(
             messageText,
             webSearchSettings.apiKey,
             webSearchSettings.topic,
+            requestController.signal,
           )
         : [];
+      if (requestController.signal.aborted) {
+        throw requestController.signal.reason;
+      }
       const apiMessages: ApiChatMessage[] = [
         {
           role: "system",
@@ -1153,23 +1312,29 @@ export function ChatWorkspace() {
           [...priorMessages, userMessage].map(createApiMessage),
         )),
       ];
+      if (requestController.signal.aborted) {
+        throw requestController.signal.reason;
+      }
 
       const failures: string[] = [];
       let answer = "";
       for (let index = 0; index < targets.length; index += 1) {
         const target = targets[index];
-        let partialAnswer = "";
+        let targetPartialAnswer = "";
         try {
           answer = await requestCompletion(
             target.settings,
             apiMessages,
             (text) => {
               partialAnswer = text;
+              targetPartialAnswer = text;
               setStreamingText(text);
             },
+            requestController.signal,
           );
           break;
         } catch (requestError) {
+          if (requestController.signal.aborted) throw requestError;
           const reason =
             requestError instanceof Error
               ? requestError.message
@@ -1177,7 +1342,10 @@ export function ChatWorkspace() {
           failures.push(`${target.name}: ${reason}`);
           setStreamingText("");
 
-          if (routerSettings.mode === "failover" && partialAnswer.trim()) {
+          if (
+            routerSettings.mode === "failover" &&
+            targetPartialAnswer.trim()
+          ) {
             throw new Error(
               `${target.name}: ${reason} Jawaban parsial sudah diterima, jadi profil lain tidak dicoba.`,
             );
@@ -1200,54 +1368,77 @@ export function ChatWorkspace() {
         }
       }
 
+      if (requestController.signal.aborted) {
+        throw requestController.signal.reason;
+      }
       if (!answer.trim()) {
         throw new Error("Semua profil API gagal memberikan jawaban.");
       }
 
+      if (requestController.signal.aborted) {
+        throw requestController.signal.reason;
+      }
       setError("");
-      const assistantMessage: ChatMessage = {
-        id: crypto.randomUUID(),
-        role: "assistant",
-        content: `${answer}${formatWebSearchSources(webResults)}`,
-      };
-      const completedConversation = {
-        ...updatedConversation,
-        updatedAt: new Date().toISOString(),
-        messages: [...updatedConversation.messages, assistantMessage],
-      };
-      persistLocalState(
-        [
-          completedConversation,
-          ...updatedConversations.filter((item) => item.id !== conversationId),
-        ],
-        conversationId,
-      );
+      persistAssistantMessage(`${answer}${formatWebSearchSources(webResults)}`);
     } catch (sendError) {
-      setError(
-        sendError instanceof Error
-          ? sendError.message
-          : "Terjadi kesalahan saat mengirim pesan.",
-      );
+      if (requestController.signal.aborted) {
+        if (attachmentCleanupError) {
+          setError(attachmentCleanupError);
+        } else if (userMessagePersisted && partialAnswer.trim()) {
+          persistAssistantMessage(partialAnswer);
+        }
+      } else {
+        setError(
+          sendError instanceof Error
+            ? sendError.message
+            : "Terjadi kesalahan saat mengirim pesan.",
+        );
+      }
     } finally {
+      if (activeRequestControllerRef.current === requestController) {
+        activeRequestControllerRef.current = null;
+      }
       setBusy(false);
       setStreamingText("");
+    }
+  }
+
+  function cancelGeneration() {
+    activeRequestControllerRef.current?.abort();
+  }
+
+  function restoreComposerFocusOnDesktop() {
+    if (
+      window.matchMedia("(hover: hover) and (pointer: fine)").matches &&
+      navigator.maxTouchPoints === 0
+    ) {
+      window.requestAnimationFrame(() => textareaRef.current?.focus());
     }
   }
 
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      void sendMessage();
+      void sendMessage().finally(restoreComposerFocusOnDesktop);
     }
   }
 
   const hasMessages = messages.length > 0;
+  const showScrollToBottom =
+    activeId !== null && scrollButtonConversationId === activeId;
+  const nextRouterProfile =
+    routerSettings.profiles.length > 0
+      ? routerSettings.profiles[
+          messages.filter((message) => message.role === "user").length %
+            routerSettings.profiles.length
+        ]
+      : null;
   const activeProviderLabel =
     routerSettings.mode === "single"
-      ? getProviderHost(providerSettings.baseUrl)
+      ? `${localize(language, "Single API")} · ${getProviderHost(providerSettings.baseUrl)}`
       : routerSettings.mode === "round-robin"
-        ? localize(language, "Rotasi per chat")
-        : localize(language, "Failover API");
+        ? `${localize(language, "Router API")} · ${localize(language, "Berikutnya")}: ${nextRouterProfile?.name ?? localize(language, "Belum ada profil")}`
+        : `${localize(language, "Router API")} · ${localize(language, "Failover API")}: ${routerSettings.profiles[0]?.name ?? localize(language, "Belum ada profil")}`;
   const workspaceStyle: WorkspaceStyle = {
     "--sidebar-width": `${sidebarWidth}px`,
   };
@@ -1554,7 +1745,15 @@ export function ChatWorkspace() {
           </div>
         </header>
 
-        <div className={`conversation-view ${hasMessages ? "conversation-active" : ""}`}>
+        <div className="conversation-area">
+          <div
+            className={`conversation-view ${hasMessages ? "conversation-active" : ""}`}
+            onScroll={handleConversationScroll}
+            onWheel={cancelScrollToLatest}
+            onTouchStart={cancelScrollToLatest}
+            onPointerDown={cancelScrollToLatest}
+            ref={conversationViewRef}
+          >
           {hasMessages ? (
             <div className="message-list">
               {messages.map((message) => (
@@ -1638,25 +1837,43 @@ export function ChatWorkspace() {
               </div>
             </div>
           )}
+          </div>
+          {showScrollToBottom && hasMessages && (
+            <button
+              aria-label={localize(language, busy ? "Ikuti jawaban sampai selesai" : "Ke jawaban terbaru")}
+              className="scroll-to-bottom"
+              onClick={scrollToLatestMessage}
+              type="button"
+            >
+              <span aria-hidden="true">↓</span>
+            </button>
+          )}
         </div>
 
         <div className="composer-wrap">
           {error && (
             <div className="error-banner" role="alert">
-              <span>{localize(language, error)}</span>
+              <span>{localizeError(language, error)}</span>
               {cacheBlocked && (
                 <button className="reset-cache-inline" onClick={resetLocalCache}>
                   {localize(language, "Reset cache")}
                 </button>
               )}
-              <button onClick={() => setError("")} aria-label={localize(language, "Tutup pesan error")}>×</button>
+              <button
+                aria-label={localize(language, "Tutup pesan error")}
+                className="error-dismiss"
+                onClick={() => setError("")}
+                type="button"
+              >
+                ×
+              </button>
             </div>
           )}
           <form
             className="composer"
             onSubmit={(event: FormEvent<HTMLFormElement>) => {
               event.preventDefault();
-              void sendMessage();
+              void sendMessage().finally(restoreComposerFocusOnDesktop);
             }}
           >
             <input
@@ -1746,18 +1963,30 @@ export function ChatWorkspace() {
                   <Icon name="mic" size={17} />
                 </button>
                 <button
-                  type="submit"
-                  className="send-button"
-                  aria-label={localize(language, "Kirim pesan")}
+                  type={busy ? "button" : "submit"}
+                  className={`send-button ${busy ? "cancel-button" : ""}`}
+                  aria-label={localize(
+                    language,
+                    busy ? "Hentikan jawaban" : "Kirim pesan",
+                  )}
+                  onClick={busy ? cancelGeneration : undefined}
                   disabled={
-                    (!draft.trim() && !pendingAttachments.length) ||
-                    busy ||
-                    loadingCache ||
-                    apiSettingsLoading ||
-                    cacheBlocked
+                    !busy &&
+                    ((!draft.trim() && !pendingAttachments.length) ||
+                      loadingCache ||
+                      apiSettingsLoading ||
+                      cacheBlocked)
                   }
+                  title={localize(
+                    language,
+                    busy ? "Hentikan jawaban" : "Kirim pesan",
+                  )}
                 >
-                  {busy ? <span className="send-spinner" /> : <Icon name="send" size={16} />}
+                  {busy ? (
+                    <Icon name="stop" size={16} />
+                  ) : (
+                    <Icon name="send" size={16} />
+                  )}
                 </button>
               </div>
             </div>
@@ -1777,6 +2006,12 @@ export function ChatWorkspace() {
         onLanguageChange={updateLanguage}
         onClose={() => setSettingsOpen(false)}
         onSelect={setSettingsSection}
+        onSourceChange={(mode) =>
+          saveRouterSettings({ ...routerSettings, mode })
+        }
+        primarySettings={providerSettings}
+        routerProfileCount={routerSettings.profiles.length}
+        sourceMode={routerSettings.mode}
       />
     )}
     {settingsOpen && settingsSection === "api" && (

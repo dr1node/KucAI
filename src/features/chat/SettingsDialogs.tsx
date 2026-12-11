@@ -3,6 +3,7 @@
 import { useContext, useState } from "react";
 import type { FormEvent } from "react";
 import {
+  usesNativeOllamaApi,
   providerAccessLinks,
   providerPresets,
 } from "./config";
@@ -43,12 +44,27 @@ export function SettingsMenuDialog({
   onSelect,
   language,
   onLanguageChange,
+  sourceMode,
+  primarySettings,
+  routerProfileCount,
+  onSourceChange,
 }: {
   onClose: () => void;
   onSelect: (section: SettingsSection) => void;
   language: Language;
   onLanguageChange: (language: Language) => void;
+  sourceMode: RouterMode;
+  primarySettings: ProviderSettings;
+  routerProfileCount: number;
+  onSourceChange: (mode: RouterMode) => string | null;
 }) {
+  const [sourceError, setSourceError] = useState("");
+
+  function changeSource(mode: RouterMode) {
+    const error = onSourceChange(mode);
+    setSourceError(error ?? "");
+  }
+
   return (
     <div
       className="settings-backdrop"
@@ -80,6 +96,51 @@ export function SettingsMenuDialog({
         <p className="settings-description">
           {localize(language, "Kelola provider AI, router, dan pencarian web dari satu tempat.")}
         </p>
+        <fieldset className="router-source-options settings-source-options">
+          <legend>{localize(language, "API yang digunakan")}</legend>
+          <label
+            className={`router-source-option ${sourceMode === "single" ? "router-source-option-selected" : ""}`}
+          >
+            <input
+              checked={sourceMode === "single"}
+              name="active-api-source"
+              onChange={() => changeSource("single")}
+              type="radio"
+            />
+            <span>
+              <strong>{localize(language, "Single API")}</strong>
+              <small>
+                {localize(language, providerPresets[primarySettings.providerId].label)}
+                {" · "}
+                {primarySettings.model || localize(language, "Model belum diisi")}
+              </small>
+            </span>
+          </label>
+          <label
+            className={`router-source-option ${sourceMode !== "single" ? "router-source-option-selected" : ""} ${routerProfileCount < 2 ? "router-source-option-disabled" : ""}`}
+          >
+            <input
+              checked={sourceMode !== "single"}
+              disabled={routerProfileCount < 2}
+              name="active-api-source"
+              onChange={() => changeSource("round-robin")}
+              type="radio"
+            />
+            <span>
+              <strong>{localize(language, "Router API")}</strong>
+              <small>
+                {routerProfileCount < 2
+                  ? localize(language, "Tambahkan minimal dua profil untuk mengaktifkan Router API.")
+                  : `${routerProfileCount} ${localize(language, "profil tersedia")} · ${localize(language, sourceMode === "failover" ? "Fallback aktif" : "Rotasi aktif")}`}
+              </small>
+            </span>
+          </label>
+        </fieldset>
+        {sourceError && (
+          <p className="form-message form-error" role="alert">
+            {sourceError}
+          </p>
+        )}
         <label className="settings-language-row" htmlFor="app-language">
           <span>{localize(language, "Bahasa tampilan")}</span>
           <select
@@ -180,7 +241,14 @@ export function ApiSettingsDialog({
 
     try {
       const baseUrl = settings.baseUrl.trim().replace(/\/+$/, "");
-      const endpoint = new URL("models", `${baseUrl}/`);
+      const useNativeOllama = usesNativeOllamaApi(
+        settings.providerId,
+        baseUrl,
+      );
+      const endpoint = new URL(
+        useNativeOllama ? "api/tags" : "models",
+        `${baseUrl}/`,
+      );
       if (endpoint.protocol !== "http:" && endpoint.protocol !== "https:") {
         throw new Error(
           localize(language, "Base URL harus menggunakan http:// atau https://."),
@@ -322,17 +390,16 @@ export function ApiSettingsDialog({
             onChange={(event) => {
               setSettings((current) => ({
                 ...current,
-                providerId: "custom",
                 baseUrl: event.target.value,
-                apiKey: "",
-                rememberApiKey: false,
               }));
               setAvailableModels([]);
               setCustomModel(true);
             }}
             placeholder="https://api.openai.com/v1"
           />
-          <p className="field-hint">{localize(language, "Contoh lokal: http://localhost:11434/v1 — jangan tambahkan /chat/completions.")}</p>
+          <p className="field-hint">
+            {localize(language, "Contoh lokal: Ollama native http://localhost:11434 atau OpenAI-compatible http://localhost:11434/v1. Jangan tambahkan endpoint chat.")}
+          </p>
 
           <div className="model-field-heading">
             <label htmlFor="api-model">{localize(language, "Model")}</label>
@@ -557,7 +624,11 @@ export function RouterSettingsDialog({
   onSave: (settings: RouterSettings) => string | null;
 }) {
   const language = useContext(LanguageContext);
-  const [settings, setSettings] = useState(initialSettings);
+  const [settings, setSettings] = useState<RouterSettings>(() =>
+    initialSettings.profiles.length < 2
+      ? { ...initialSettings, mode: "single" }
+      : initialSettings,
+  );
   const [validationError, setValidationError] = useState("");
 
   function updateProfile(id: string, updates: Partial<ApiProfile>) {
@@ -602,13 +673,6 @@ export function RouterSettingsDialog({
     event.preventDefault();
     setValidationError("");
 
-    if (settings.mode !== "single" && settings.profiles.length < 2) {
-      setValidationError(
-        localize(language, "Mode router memerlukan minimal dua profil API."),
-      );
-      return;
-    }
-
     const profiles: ApiProfile[] = [];
     for (const profile of settings.profiles) {
       if (!profile.name.trim() || !profile.model.trim()) {
@@ -641,7 +705,11 @@ export function RouterSettingsDialog({
       });
     }
 
-    const error = onSave({ ...settings, profiles });
+    const error = onSave({
+      ...settings,
+      mode: profiles.length < 2 ? "single" : settings.mode,
+      profiles,
+    });
     if (error) {
       setValidationError(error);
       return;
@@ -666,7 +734,7 @@ export function RouterSettingsDialog({
           <div className="settings-icon"><span aria-hidden="true">↻</span></div>
           <div>
             <p className="eyebrow">{localize(language, "PILIHAN ROUTER")}</p>
-            <h2 id="router-settings-title">{localize(language, "Multi API")}</h2>
+            <h2 id="router-settings-title">{localize(language, "Router AI")}</h2>
           </div>
           <button
             aria-label={localize(language, "Tutup Router AI")}
@@ -678,35 +746,38 @@ export function RouterSettingsDialog({
           </button>
         </div>
         <p className="settings-description">
-          {localize(language, "Urutan profil menentukan giliran model dan urutan fallback. API key yang tidak dipilih untuk disimpan hanya berada di memori halaman.")}
+          {localize(language, settings.mode === "single"
+            ? "Atur profil Router di sini. Untuk memakainya, pilih Router API sebagai sumber aktif di Pengaturan."
+            : "Router API sedang aktif. Atur strategi dan urutan profil yang akan dipakai. API key profil hanya disimpan jika opsi simpan dipilih.")}
         </p>
         <form className="router-settings-form" onSubmit={submitSettings}>
-          <label htmlFor="router-mode">{localize(language, "Mode penggunaan API")}</label>
-          <select
-            id="router-mode"
-            onChange={(event) =>
-              setSettings((current) => ({
-                ...current,
-                mode: event.target.value as RouterMode,
-              }))
-            }
-            value={settings.mode}
-          >
-            <option value="single">{localize(language, "Satu API — pakai Pengaturan API")}</option>
-            <option value="round-robin">{localize(language, "Rotasi model per percakapan")}</option>
-            <option value="failover">{localize(language, "Fallback saat error atau tanpa jawaban")}</option>
-          </select>
-          <p className="field-hint">
-            {settings.mode === "round-robin"
-              ? localize(language, "Setiap pesan baru bergiliran sesuai urutan profil. Percakapan baru mulai dari profil pertama.")
-              : settings.mode === "failover"
-                ? localize(language, "Setiap pesan mencoba profil dari urutan pertama. Jika gagal sebelum menghasilkan teks, lanjut ke profil berikutnya.")
-                : localize(language, "Mode ini menggunakan konfigurasi di Pengaturan API dan tidak memakai daftar profil router.")}
-          </p>
-          {settings.mode === "failover" && (
-            <p className="field-hint">
-              {localize(language, "Jika stream sudah mengirim sebagian jawaban lalu terputus, router tidak mengulang ke API lain agar jawaban tidak tercampur.")}
-            </p>
+          {settings.mode !== "single" && (
+            <>
+              <label htmlFor="router-mode">{localize(language, "Strategi Router")}</label>
+              <select
+                id="router-mode"
+                onChange={(event) =>
+                  setSettings((current) => ({
+                    ...current,
+                    mode: event.target.value as RouterMode,
+                  }))
+                }
+                value={settings.mode}
+              >
+                <option value="round-robin">{localize(language, "Rotasi model per percakapan")}</option>
+                <option value="failover">{localize(language, "Fallback saat error atau tanpa jawaban")}</option>
+              </select>
+              <p className="field-hint">
+                {settings.mode === "round-robin"
+                  ? localize(language, "Setiap pesan baru bergiliran sesuai urutan profil. Percakapan baru mulai dari profil pertama.")
+                  : localize(language, "Setiap pesan mencoba profil dari urutan pertama. Jika gagal sebelum menghasilkan teks, lanjut ke profil berikutnya.")}
+              </p>
+              {settings.mode === "failover" && (
+                <p className="field-hint">
+                  {localize(language, "Jika stream sudah mengirim sebagian jawaban lalu terputus, router tidak mengulang ke API lain agar jawaban tidak tercampur.")}
+                </p>
+              )}
+            </>
           )}
 
           <div className="router-profile-heading">
@@ -721,7 +792,7 @@ export function RouterSettingsDialog({
 
           {settings.profiles.length === 0 && (
             <p className="router-empty">
-              {localize(language, "Belum ada profil. Tambahkan profil untuk memakai rotasi atau fallback.")}
+              {localize(language, "Belum ada profil Router API. Single API tetap aktif; tambahkan minimal dua profil untuk memakai Router API.")}
             </p>
           )}
 
@@ -756,12 +827,17 @@ export function RouterSettingsDialog({
                       aria-label={localize(language, "Hapus profil")}
                       className="remove-profile-button"
                       onClick={() =>
-                        setSettings((current) => ({
-                          ...current,
-                          profiles: current.profiles.filter(
+                        setSettings((current) => {
+                          const profiles = current.profiles.filter(
                             (item) => item.id !== profile.id,
-                          ),
-                        }))
+                          );
+                          return {
+                            ...current,
+                            profiles,
+                            mode:
+                              profiles.length < 2 ? "single" : current.mode,
+                          };
+                        })
                       }
                       type="button"
                     >
@@ -807,8 +883,6 @@ export function RouterSettingsDialog({
                         onChange={(event) =>
                           updateProfile(profile.id, {
                             baseUrl: event.target.value,
-                            apiKey: "",
-                            rememberApiKey: false,
                           })
                         }
                         required
