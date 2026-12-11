@@ -15,7 +15,7 @@ Open [http://localhost:3000](http://localhost:3000), select **Pengaturan API**, 
 - **API key** — required by most hosted providers; optional for local providers
 - **Custom** — enter a Base URL and model ID for another OpenAI-compatible API
 
-The app sends requests directly from the browser to the configured provider and streams the response. The provider must allow browser requests from the app's origin (CORS). For Ollama, configure its allowed origins to include the app URL. Use **Muat daftar dari API** to test the endpoint/key and load the model IDs the provider reports.
+The app sends requests directly from the browser to the configured provider and streams the response. The provider must allow browser requests from the app's origin (CORS). For Ollama, the root URL (for example `http://localhost:11434`) uses Ollama's native `/api/chat` and `/api/tags` APIs; a URL ending in `/v1` uses its OpenAI-compatible APIs. Configure Ollama's `OLLAMA_ORIGINS` to include the app URL (for example `http://localhost:3000`). `localhost` refers to the computer running the browser, so use the model server's reachable address when KucAI and the model run on different computers. Other local servers such as LM Studio, LocalAI, vLLM, and llama.cpp can use **Custom** when their OpenAI-compatible API is enabled. Use **Muat daftar dari API** to test the endpoint/key and load the model IDs the provider reports.
 
 ## Multi-API router
 
@@ -36,6 +36,10 @@ For a hosted app, set `TAVILY_API_KEY` in the server environment; users then do 
 Tavily currently lists a free Researcher plan with 1,000 API credits per month and no credit card requirement; a basic search uses one credit. A server key shares that monthly allowance across all users, and plan limits can change. See [Tavily pricing](https://www.tavily.com/pricing) and the [Search API documentation](https://docs.tavily.com/documentation/api-reference/endpoint/search).
 
 Personal search keys stay in page memory by default, or in this browser if **Simpan API key di browser ini** is selected. Search requests pass through KucAI's `/api/web-search` endpoint and are forwarded to Tavily; KucAI does not save keys on its server. The search query and retrieved page content are sent to the configured AI provider so it can write the response.
+
+## Cancel generation
+
+While a model response or web search is in progress, use the stop button beside the send button to cancel the active request. Any answer text already streamed by the model is kept in the conversation.
 
 Chat messages render Markdown formatting such as **bold**, *italic*, lists, links, tables, and code blocks. Raw HTML in model responses is not rendered.
 

@@ -19,6 +19,7 @@ export function Icon({
     | "edit"
     | "trash"
     | "send"
+    | "stop"
     | "menu"
     | "settings"
     | "sun"
@@ -37,6 +38,7 @@ export function Icon({
     edit: <path d="m16 4 4 4M4 20l4-.8L19 8a2.1 2.1 0 0 0-3-3L5 16l-1 4Z" />,
     trash: <><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /><path d="M10 11v5M14 11v5" /></>,
     send: <><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></>,
+    stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
     menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
     "sidebar-close": <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M16 9l-3 3 3 3" /></>,
     "sidebar-open": <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M13 9l3 3-3 3" /></>,
